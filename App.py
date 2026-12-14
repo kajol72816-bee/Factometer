@@ -10,7 +10,7 @@ import pandas as pd
 import pymupdf
 import streamlit as st
 
-CODE_VERSION = "v5-taurus-multi-amc"  # bump to force re-extraction of an already uploaded file
+CODE_VERSION = "v6-jm-factsheet-fix"  # bump to force re-extraction of an already uploaded file
 
 st.set_page_config(
     page_title="Factometer • Mutual Fund & PDF Intelligence",
@@ -129,8 +129,22 @@ def is_valid_scheme_name(candidate: str, primary_amc: str = "") -> bool:
         return False
     if len(s.split()) < 3 or len(s.split()) > 15:
         return False
-    if primary_amc and not low.startswith(primary_amc):
-        return False
+    if primary_amc:
+        # JM Financial is the AMC/brand; its scheme names are published with the
+        # short prefix "JM", not "JM Financial".
+        amc_aliases = {
+            "jm financial": ("jm ", "jm-", "jm&", "jm financial"),
+            "aditya birla sun life": ("aditya birla", "birla sun life"),
+            "franklin templeton": ("franklin",),
+            "nippon india": ("nippon",),
+            "canara robeco": ("canara", "robeco"),
+            "icici prudential": ("icici",),
+            "mahindra manulife": ("mahindra",),
+            "parag parikh": ("ppfas", "parag parikh"),
+        }
+        prefixes = amc_aliases.get(primary_amc, (primary_amc,))
+        if not any(low.startswith(prefix) for prefix in prefixes):
+            return False
     return True
 
 
@@ -401,7 +415,7 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             last_scheme = found_on_page
         elif last_scheme and any(
             kw in pages_text[i].lower()
-            for kw in ["composition by", "sector allocation", "industry allocation", "portfolio", "quantitative"]
+            for kw in ["composition by sector", "composition by industry", "portfolio classification by sector", "portfolio classification by industry", "market capitalization", "quantitative measures/risk measures", "quantitative measures"]
         ):
             page_scheme[i] = last_scheme
 
@@ -543,8 +557,8 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
                             mcap.append({"BasicSchemeName": scheme, "MCapCategoryName": cat, "MCapCatValue": num, "Dated": dated})
 
         for kind, rx_head in (
-            ("INDUSTRY", r"^(?:COMPOSITION\s+BY\s+INDUSTRY|INDUSTRY\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP))"),
-            ("SECTOR", r"^(?:COMPOSITION\s+BY\s+SECTOR|SECTOR\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP|WEIGHTS?))"),
+            ("INDUSTRY", r"^(?:COMPOSITION\s+BY\s+INDUSTRY|INDUSTRY\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP)|PORTFOLIO\s+CLASSIFICATION\s+BY\s+INDUSTRY)"),
+            ("SECTOR", r"^(?:COMPOSITION\s+BY\s+SECTOR|SECTOR\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP|WEIGHTS?)|PORTFOLIO\s+CLASSIFICATION\s+BY\s+SECTOR\s+ALLOCATION)"),
         ):
             heads = [s for s in segs if re.match(rx_head, s["text"], re.I)]
             if not heads:
@@ -586,10 +600,67 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
                         seen_s.add(k)
                         sector.append({"BasicSchemeName": scheme, "SectorName": nm, "SectorVal": num, "Dated": dated})
 
-    scheme_order = []
-    for i in sorted(page_scheme):
-        if page_scheme[i] not in scheme_order:
-            scheme_order.append(page_scheme[i])
+    # JM and several other AMCs render sector allocations as treemap charts.
+    # In these charts labels and percentages are separate text lines, so the
+    # row-alignment parser above cannot reliably pair them. Pair each percentage
+    # with the closest nearby label using the original word coordinates.
+    for i, words in enumerate(pages_words):
+        scheme = page_scheme.get(i)
+        if not scheme:
+            continue
+        segs = all_segs[i]
+        head = next((x for x in segs if re.search(r"portfolio\s+classification\s+by\s+sector\s+allocation", x["text"], re.I)), None)
+        if not head:
+            continue
+        chart_words = [w for w in words if w[0] >= 285 and w[1] > head["y1"] and w[1] < 615]
+        pct_words = [w for w in chart_words if re.fullmatch(r"\d{1,3}(?:\.\d+)?%", w[4].strip())]
+        # Exclude market-cap labels/values on the left; this is the right-hand sector treemap.
+        label_words = [w for w in chart_words if not re.fullmatch(r"\d{1,3}(?:\.\d+)?%", w[4].strip())
+                       and not re.fullmatch(r"[\d.]+", w[4].strip())
+                       and w[4].strip().lower() not in {"portfolio", "classification", "by", "sector", "allocation", "amfi"}]
+        for pw in pct_words:
+            px = (pw[0] + pw[2]) / 2
+            py = (pw[1] + pw[3]) / 2
+            # Score candidate words by proximity, favouring words above the percentage.
+            nearby = []
+            for lw in label_words:
+                lx = (lw[0] + lw[2]) / 2
+                ly = (lw[1] + lw[3]) / 2
+                dx, dy = abs(lx - px), py - ly
+                if dx <= 58 and -7 <= dy <= 42:
+                    nearby.append((dx / 55 + abs(dy) / 42, lw))
+            if not nearby:
+                continue
+            best_score, anchor_word = min(nearby, key=lambda x: x[0])
+            anchor_x = (anchor_word[0] + anchor_word[2]) / 2
+            anchor_y = (anchor_word[1] + anchor_word[3]) / 2
+            # Include words on adjacent wrapped lines belonging to the same
+            # treemap tile (e.g. "Automobile & Auto" + "Components").
+            chosen = [w for w in label_words
+                      if abs(((w[0] + w[2]) / 2) - anchor_x) <= 60
+                      and anchor_y - 25 <= (w[1] + w[3]) / 2 <= py + 2
+                      and py - ((w[1] + w[3]) / 2) <= 55]
+            chosen.sort(key=lambda w: (round(((w[1]+w[3])/2)/4), w[0]))
+            label = " ".join(w[4] for w in chosen).strip(" :-•*")
+            label = re.sub(r"\s+", " ", label)
+            if not label or len(label) > 55:
+                continue
+            low_label = label.lower()
+            if any(x in low_label for x in ("market capitalization", "treps", "cash", "others", "portfolio classification")):
+                continue
+            num = clean_number(pw[4].replace("%", ""))
+            if num is None or not (0 < num <= 100):
+                continue
+            # Normalize common split/abbreviated chart labels without inventing values.
+            label = re.sub(r"\s+", " ", label).strip()
+            key = (normalize_scheme_key(scheme), label.lower())
+            if key not in seen_s:
+                seen_s.add(key)
+                sector.append({"BasicSchemeName": scheme, "SectorName": label, "SectorVal": num, "Dated": dated})
+
+    # Read each summary-table scheme name from its own first-column block.
+    # Do not zip blocks to page order: the summary table order differs from
+    # the detailed scheme-page order in this JM factsheet.
     blocks = []
     for i, segs in enumerate(all_segs):
         heads = {re.sub(r"\s+", " ", x["text"]).upper() for x in segs if x["y0"] < 120}
@@ -603,26 +674,37 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             y_a = c["y0"] - 9
             y_b = (cats[k + 1]["y0"] - 9) if k + 1 < len(cats) else 10_000
             blocks.append((i, [x for x in segs if y_a <= x["y0"] < y_b]))
-    if blocks and len(blocks) <= len(scheme_order):
-        for (pi, block), canon in zip(blocks, scheme_order):
-            for s_ in block:
-                m = re.match(r"^(Large|Mid|Small)\s*Cap\b(.*)$", s_["text"], re.I)
-                if m and 255 < s_["x0"] < 430:
-                    raw = m.group(2).strip() or find_value(s_, block, "", None)
-                    num = clean_number(raw) if raw else None
-                    if num is not None:
-                        cat = f"{m.group(1).title()} Cap"
-                        k = (normalize_scheme_key(canon), cat)
-                        if k not in seen_m:
-                            seen_m.add(k)
-                            mcap.append({"BasicSchemeName": canon, "MCapCategoryName": cat, "MCapCatValue": num, "Dated": dated})
-                if re.search(r"jens", re.sub(r"\s+", "", s_["text"]), re.I):
-                    cand = [x for x in block if x is not s_ and abs(x["yc"] - s_["yc"]) <= 3.2 and x["x0"] >= s_["x1"] - 1]
-                    for x in sorted(cand, key=lambda x: x["x0"]):
-                        mm = re.match(r"^([-+]?\d+(?:\.\d+)?)\s*%", x["text"])
-                        if mm:
-                            set_metric(ensure_row(canon), "JensenAlpha", mm.group(1), s_["text"])
-                            break
+
+    for pi, block in blocks:
+        name_candidates = [x for x in block if x["x0"] < 140]
+        canon = ""
+        for candidate in sorted(name_candidates, key=lambda x: x["y0"]):
+            m_name = SCHEME_NAME_PATTERN.search(clean_scheme_name(candidate["text"]))
+            if m_name:
+                nm = clean_scheme_name(m_name.group(1))
+                if is_valid_scheme_name(nm, primary_amc):
+                    canon = nm
+                    break
+        if not canon:
+            continue
+        for s_ in block:
+            m = re.match(r"^(Large|Mid|Small)\s*Cap\b(.*)$", s_["text"], re.I)
+            if m and 255 < s_["x0"] < 430:
+                raw = m.group(2).strip() or find_value(s_, block, "", None)
+                num = clean_number(raw) if raw else None
+                if num is not None and 0 <= num <= 100:
+                    cat = f"{m.group(1).title()} Cap"
+                    key = (normalize_scheme_key(canon), cat)
+                    if key not in seen_m:
+                        seen_m.add(key)
+                        mcap.append({"BasicSchemeName": canon, "MCapCategoryName": cat, "MCapCatValue": num, "Dated": dated})
+            if re.search(r"jens", re.sub(r"\s+", "", s_["text"]), re.I):
+                cand = [x for x in block if x is not s_ and abs(x["yc"] - s_["yc"]) <= 3.2 and x["x0"] >= s_["x1"] - 1]
+                for x in sorted(cand, key=lambda x: x["x0"]):
+                    mm = re.match(r"^([-+]?\d+(?:\.\d+)?)\s*%", x["text"])
+                    if mm:
+                        set_metric(ensure_row(canon), "JensenAlpha", mm.group(1), s_["text"])
+                        break
 
     for i, segs in enumerate(all_segs):
         col_headers: List[Tuple[float, str]] = []
@@ -675,6 +757,32 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
         row["ExitLoad"] = derive_exit_load_pct(row["ExitLoadDetails"])
         if not row.get("Dated") and dated:
             row["Dated"] = dated
+
+    # Keep only complete, recognizable AMFI sector labels from the treemap.
+    # The PDF sometimes splits a label across several text lines (e.g. "Fast Moving
+    # Consumer Goods"), so normalize noisy fragments to the longest known label.
+    sector_names = [
+        "Financial Services", "Capital Goods", "Healthcare", "Automobile & Auto Components",
+        "Consumer Services", "Consumer Durables", "Fast Moving Consumer Goods", "Services",
+        "Oil, Gas & Consumable Fuels", "Telecommunication", "Information Technology", "IT",
+        "Chemicals", "Textiles", "Construction Materials", "Metals & Mining", "Realty",
+        "Power", "Energy", "Media, Entertainment & Publication", "Utilities",
+    ]
+    cleaned_sector, sector_seen = [], set()
+    for item in sector:
+        raw_name = re.sub(r"\s+", " ", str(item.get("SectorName", ""))).strip(" :-•*")
+        low_name = raw_name.lower()
+        matches = [name for name in sector_names if name.lower() in low_name]
+        if not matches:
+            continue
+        canonical_name = max(matches, key=len)
+        key = (normalize_scheme_key(item["BasicSchemeName"]), canonical_name.lower())
+        if key in sector_seen:
+            continue
+        sector_seen.add(key)
+        item["SectorName"] = canonical_name
+        cleaned_sector.append(item)
+    sector = cleaned_sector
 
     def df(rows, cols):
         return pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame(columns=cols)
