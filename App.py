@@ -10,7 +10,7 @@ import pandas as pd
 import pymupdf
 import streamlit as st
 
-CODE_VERSION = "v7-all-amc-fix"  # bump to force re-extraction of an already uploaded file
+CODE_VERSION = "v8-all-amc-mcap-inds-sector"  # bump to force re-extraction of an already uploaded file
 
 st.set_page_config(
     page_title="Factometer • Mutual Fund & PDF Intelligence",
@@ -49,20 +49,127 @@ SCHEME_NAME_PATTERN = re.compile(
     r"([A-Za-z][A-Za-z0-9&\-\/\.\(\)\s]{4,95}?\b(?:FUND|ETF|FOF|YOJANA|Fund|ETF|FoF|Yojana)(?:\s*-\s*(?:GROWTH|Growth))?)\b"
 )
 KNOWN_AMC_PREFIXES = [
-    "bajaj finserv", "trustmf", "trust mutual fund", "taurus", "kotak", "hdfc", "icici prudential",
+    "abakkus", "bajaj finserv", "trustmf", "trust mutual fund", "taurus", "kotak", "hdfc", "icici prudential",
     "sbi", "axis", "nippon india", "uti", "aditya birla sun life", "dsp", "franklin templeton",
     "invesco", "mirae asset", "edelweiss", "motilal oswal", "pgim india", "tata", "bandhan",
     "canara robeco", "hsbc", "jm financial", "mahindra manulife", "ppfas", "parag parikh", "quant",
     "samco", "sundaram", "union", "whiteoak", "360 one", "helios", "iti", "navi", "groww", "zerodha",
 ]
 KNOWN_SECTORS = {
-    "financial services": "Financial Services", "consumer discretionary": "Consumer Discretionary",
-    "industrials": "Industrials", "healthcare": "Healthcare", "health care": "Healthcare",
-    "energy": "Energy", "commodities": "Commodities", "information technology": "Information Technology",
-    "it": "Information Technology", "telecommunication": "Telecommunication",
-    "telecom": "Telecommunication", "fast moving consumer goods": "Fast Moving Consumer Goods",
-    "fmcg": "Fast Moving Consumer Goods", "utilities": "Utilities", "services": "Services",
-    "other sectors": "Other Sectors", "others": "Other Sectors",
+    "financial services": "Financial Services",
+    "financials": "Financial Services",
+    "consumer discretionary": "Consumer Discretionary",
+    "consumer cyclical": "Consumer Discretionary",
+    "industrials": "Industrials",
+    "capital goods": "Capital Goods",
+    "healthcare": "Healthcare",
+    "health care": "Healthcare",
+    "energy": "Energy",
+    "oil, gas & consumable fuels": "Oil, Gas & Consumable Fuels",
+    "commodities": "Commodities",
+    "materials": "Commodities",
+    "information technology": "Information Technology",
+    "it": "Information Technology",
+    "telecommunication": "Telecommunication",
+    "telecom": "Telecommunication",
+    "fast moving consumer goods": "Fast Moving Consumer Goods",
+    "fmcg": "Fast Moving Consumer Goods",
+    "consumer staples": "Fast Moving Consumer Goods",
+    "utilities": "Utilities",
+    "power": "Power",
+    "services": "Services",
+    "automobile and auto components": "Automobile and Auto Components",
+    "automobile & auto components": "Automobile and Auto Components",
+    "automobiles": "Automobile and Auto Components",
+    "chemicals": "Chemicals",
+    "metals & mining": "Metals & Mining",
+    "construction": "Construction",
+    "construction materials": "Construction Materials",
+    "realty": "Realty",
+    "real estate": "Realty",
+    "media, entertainment & publication": "Media, Entertainment & Publication",
+    "textiles": "Textiles",
+    "forest materials": "Forest Materials",
+    "diversified": "Diversified",
+    "other sectors": "Other Sectors",
+    "others": "Other Sectors",
+}
+
+INDUSTRY_TO_SECTOR = {
+    "banks": "Financial Services",
+    "finance": "Financial Services",
+    "capital markets": "Financial Services",
+    "insurance": "Financial Services",
+    "financial technology (fintech)": "Financial Services",
+    "pharmaceuticals & biotechnology": "Healthcare",
+    "healthcare services": "Healthcare",
+    "healthcare equipment & supplies": "Healthcare",
+    "automobiles": "Automobile and Auto Components",
+    "auto components": "Automobile and Auto Components",
+    "agricultural, commercial & construction vehicles": "Automobile and Auto Components",
+    "industrial products": "Capital Goods",
+    "electrical equipment": "Capital Goods",
+    "industrial manufacturing": "Capital Goods",
+    "aerospace & defense": "Capital Goods",
+    "construction": "Construction",
+    "cement & cement products": "Construction Materials",
+    "other construction materials": "Construction Materials",
+    "retailing": "Consumer Discretionary",
+    "consumer durables": "Consumer Discretionary",
+    "leisure services": "Consumer Discretionary",
+    "textiles & apparels": "Textiles",
+    "beverages": "Fast Moving Consumer Goods",
+    "food products": "Fast Moving Consumer Goods",
+    "personal products": "Fast Moving Consumer Goods",
+    "household products": "Fast Moving Consumer Goods",
+    "agricultural food & other products": "Fast Moving Consumer Goods",
+    "cigarettes & tobacco products": "Fast Moving Consumer Goods",
+    "diversified fmcg": "Fast Moving Consumer Goods",
+    "it - software": "Information Technology",
+    "it - services": "Information Technology",
+    "it - hardware": "Information Technology",
+    "telecom - services": "Telecommunication",
+    "telecom - equipment & accessories": "Telecommunication",
+    "chemicals & petrochemicals": "Chemicals",
+    "fertilizers & agrochemicals": "Chemicals",
+    "petroleum products": "Oil, Gas & Consumable Fuels",
+    "oil": "Oil, Gas & Consumable Fuels",
+    "gas": "Oil, Gas & Consumable Fuels",
+    "consumable fuels": "Oil, Gas & Consumable Fuels",
+    "power": "Power",
+    "ferrous metals": "Metals & Mining",
+    "non - ferrous metals": "Metals & Mining",
+    "diversified metals": "Metals & Mining",
+    "minerals & mining": "Metals & Mining",
+    "realty": "Realty",
+    "transport services": "Services",
+    "transport infrastructure": "Services",
+    "commercial services & supplies": "Services",
+    "entertainment": "Media, Entertainment & Publication",
+    "media": "Media, Entertainment & Publication",
+    "paper, forest & jute products": "Forest Materials",
+}
+
+INDUSTRY_ALIASES = {
+    "it-software": "IT - Software",
+    "it - software": "IT - Software",
+    "it-services": "IT - Services",
+    "telecom services": "Telecom - Services",
+    "telecom - services": "Telecom - Services",
+    "non-ferrous metals": "Non - Ferrous Metals",
+    "pharmaceuticals": "Pharmaceuticals & Biotechnology",
+    "pharma & healthcare": "Pharmaceuticals & Biotechnology",
+}
+
+NON_INDUSTRY_STOPWORDS = {
+    "total", "grand total", "sub total", "subtotal", "net receivables", "net current assets",
+    "treps", "tri-party repo", "reverse repo", "others", "other", "cash & equivalents",
+    "cash and cash equivalents", "cash & cash equivalents", "cash & other receivables",
+    "net receivables / (payables)", "equity & equity related", "total equity",
+    "debt instruments", "money market instruments", "mutual fund units", "gold", "silver",
+    "sovereign", "g-sec", "treasury bills", "t-bills", "cblo", "margin", "derivatives",
+    "unlisted", "awaiting listing", "listed / awaiting listing on stock exchanges",
+    "large cap", "mid cap", "small cap",
 }
 
 QI_LABELS: List[Tuple[str, str]] = [
@@ -88,6 +195,7 @@ QI_LABELS: List[Tuple[str, str]] = [
 QI_LABELS_C = [(re.compile(p, re.I), c) for p, c in QI_LABELS]
 
 VAL_ONLY = re.compile(r"^(NA|N\.A\.?|-|[-+]?\d[\d,]*\.?\d*\s*(?:%|years?|yrs?|days?|months?)?)$", re.I)
+PCT_ONLY = re.compile(r"^[-+]?\d{1,3}(?:\.\d+)?\s*%?$")
 INLINE_VAL = re.compile(
     r"(NA|N\.A\.?|[-+]?\d[\d,]*\.?\d*\s*(?:%|years?|yrs?|days?|months?)?)\s*$", re.I
 )
@@ -129,8 +237,6 @@ def is_valid_scheme_name(candidate: str, primary_amc: str = "") -> bool:
         return False
     if len(s.split()) < 3 or len(s.split()) > 15:
         return False
-    # Do not require scheme names to start with the detected AMC brand.
-    # AMC branding and scheme-name prefixes often differ across factsheets.
     return True
 
 
@@ -140,6 +246,18 @@ def normalize_scheme_key(name: str) -> str:
 
 def clean_scheme_name(name: str) -> str:
     return re.sub(r"\s+", " ", name.replace("\u2013", "-").replace("\u2014", "-")).strip(" :-")
+
+
+def normalize_industry_name(raw: str) -> str:
+    cleaned = re.sub(r"\s+", " ", raw).strip(" :-•*#@")
+    cleaned = re.sub(r"\s*\(\s*%\s*(?:to\s+net\s+assets|of\s+nav)?\s*\)\s*$", "", cleaned, flags=re.I).strip()
+    return INDUSTRY_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def normalize_sector_name(raw: str) -> str:
+    cleaned = re.sub(r"\s+", " ", raw).strip(" :-•*#@")
+    cleaned = re.sub(r"\s*\(\s*%\s*(?:to\s+net\s+assets|of\s+nav)?\s*\)\s*$", "", cleaned, flags=re.I).strip()
+    return KNOWN_SECTORS.get(cleaned.lower(), cleaned)
 
 
 def detect_primary_amc(pages_text: List[str]) -> str:
@@ -273,7 +391,7 @@ def find_value(label: dict, segs: List[dict], label_end_text: str, max_x: Option
         dy = s["yc"] - label["yc"]
         if abs(dy) <= 4.5:
             score = (0, s["x0"])
-        elif 4.5 < dy <= 12.0:
+        elif 4.5 < dy <= 14.0:
             score = (1, s["x0"])
         else:
             continue
@@ -287,7 +405,6 @@ def _tidy_exit(text: str) -> str:
     t = re.sub(r"[#@\*\^]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip(" :-;,")
     t = re.sub(r"^Exit\s*Load\s*[:\-]?\s*", "", t, flags=re.I).strip(" :-;,")
-    # Cut off if portfolio/holdings or unrelated table text leaked into the region
     t = re.split(
         r"\b(?:Portfolio\s+Holdings|Top\s+\d+\s+Holdings|Equity\s+Holdings|NAV|Benchmark|Fund\s+Manager|AUM|Expense\s+Ratio)\b",
         t,
@@ -372,6 +489,239 @@ def derive_exit_load_pct(details) -> Optional[float]:
     return 0 if "nil" in low else None
 
 
+# ===================== MULTI-AMC MCAP, INDUSTRY & SECTOR HELPERS =====================
+MCAP_BUCKET_RX = re.compile(
+    r"^(Large\s*Cap|Mid\s*Cap|Small\s*Cap|Large\s*&\s*Mid\s*Cap|Debt\s*(?:&|and)?\s*Money\s*Market|Cash\s*(?:&|and)?\s*(?:Equivalents|Others|Debt)|Others)\b(.*)$",
+    re.I,
+)
+
+INDUSTRY_HEADER_RX = re.compile(
+    r"^(?:COMPOSITION\s+BY\s+INDUSTRY|INDUSTRY\s*(?:ALLOCATION|CLASSIFICATION|BREAKUP|EXPOSURE|WEIGHTS?|DISTRIBUTION)|TOP\s+\d+\s+INDUSTRIES)\b",
+    re.I,
+)
+SECTOR_HEADER_RX = re.compile(
+    r"^(?:COMPOSITION\s+BY\s+SECTOR|SECTOR(?:AL)?\s*(?:ALLOCATION|CLASSIFICATION|BREAKUP|EXPOSURE|WEIGHTS?|DISTRIBUTION)|ASSET\s+ALLOCATION\s+BY\s+SECTOR|TOP\s+\d+\s+SECTORS)\b",
+    re.I,
+)
+ANY_SECTION_STOP_RX = re.compile(
+    r"^(?:COMPOSITION\s+BY|INDUSTRY\s*(?:ALLOCATION|CLASSIFICATION|BREAKUP|EXPOSURE)|SECTOR(?:AL)?\s*(?:ALLOCATION|CLASSIFICATION|BREAKUP|EXPOSURE)|"
+    r"MARKET\s*CAP|PORTFOLIO\s+HOLDINGS|EQUITY\s+HOLDINGS|TOP\s+\d+\s+HOLDINGS|QUANTITATIVE|RISK\s+RATIOS|LOAD\s+STRUCTURE|SCHEME\s+DETAILS|SIP\s+PERFORMANCE|DISCLAIMER)\b",
+    re.I,
+)
+
+
+def canonical_mcap_label(raw_label: str) -> Optional[str]:
+    low = re.sub(r"\s+", " ", raw_label.strip().lower())
+    if low.startswith("large & mid"):
+        return "Large & Mid Cap"
+    if low.startswith("large"):
+        return "Large Cap"
+    if low.startswith("mid"):
+        return "Mid Cap"
+    if low.startswith("small"):
+        return "Small Cap"
+    if low.startswith("cash") or low.startswith("debt") or low == "others":
+        return "Cash & Debt"
+    return None
+
+
+def extract_mcap_from_segs(
+    segs: List[dict],
+    scheme: str,
+    dated: str,
+    seen_m: set,
+    mcap_out: List[dict],
+    x_min: float = 0.0,
+    x_max: float = 10_000.0,
+):
+    for s in segs:
+        if not (x_min <= s["x0"] <= x_max):
+            continue
+        m = MCAP_BUCKET_RX.match(s["text"])
+        if not m:
+            continue
+        cat = canonical_mcap_label(m.group(1))
+        if not cat:
+            continue
+
+        tail = m.group(2).strip(" :-%")
+        num = clean_number(tail) if tail else None
+
+        if num is None:
+            raw = find_value(s, segs, "", x_max if x_max < 10_000 else None)
+            if raw is None:
+                below = [
+                    x for x in segs
+                    if x is not s
+                    and PCT_ONLY.match(x["text"])
+                    and 2.0 <= (x["yc"] - s["yc"]) <= 22.0
+                    and abs(((x["x0"] + x["x1"]) / 2) - ((s["x0"] + s["x1"]) / 2)) <= 28.0
+                ]
+                if below:
+                    raw = min(below, key=lambda x: x["yc"])["text"]
+            num = clean_number(raw) if raw else None
+
+        if num is not None and 0 <= num <= 100:
+            key = (normalize_scheme_key(scheme), cat)
+            if key not in seen_m:
+                seen_m.add(key)
+                mcap_out.append(
+                    {
+                        "BasicSchemeName": scheme,
+                        "MCapCategoryName": cat,
+                        "MCapCatValue": num,
+                        "Dated": dated,
+                    }
+                )
+
+
+def extract_allocation_table(
+    segs: List[dict],
+    header_rx: re.Pattern,
+    kind: str,
+    scheme: str,
+    dated: str,
+    seen_set: set,
+    out_list: List[dict],
+):
+    heads = [s for s in segs if header_rx.match(s["text"])]
+    for h in heads:
+        same_band_heads = [
+            s for s in segs
+            if s is not h
+            and abs(s["yc"] - h["yc"]) <= 18.0
+            and s["x0"] > h["x0"] + 60
+        ]
+        col_x_min = max(0.0, h["x0"] - 14.0)
+        col_x_max = (min(s["x0"] for s in same_band_heads) - 6.0) if same_band_heads else (h["x0"] + 290.0)
+
+        below_stops = [
+            s for s in segs
+            if s is not h
+            and s["y0"] > h["y1"] + 2.0
+            and col_x_min <= s["x0"] <= col_x_max
+            and ANY_SECTION_STOP_RX.match(s["text"])
+        ]
+        y_end = min((s["y0"] for s in below_stops), default=h["y1"] + 360.0)
+
+        region = [
+            s for s in segs
+            if h["y1"] - 1.0 < s["y0"] < y_end
+            and col_x_min <= s["x0"] <= col_x_max
+        ]
+        if not region:
+            continue
+
+        for s in region:
+            m_in = re.match(r"^([A-Za-z][A-Za-z0-9&\-\/\(\),\.\s]{2,65}?)\s*[:\-]?\s*(\d{1,3}(?:\.\d+)?)\s*%$", s["text"])
+            if not m_in:
+                continue
+            num = clean_number(m_in.group(2))
+            if num is None or not (0 < num <= 100):
+                continue
+            _record_alloc_item(m_in.group(1), num, kind, scheme, dated, seen_set, out_list)
+
+        vals = [s for s in region if PCT_ONLY.match(s["text"])]
+        for v in vals:
+            cand = [
+                s for s in region
+                if s is not v
+                and abs(s["yc"] - v["yc"]) <= 3.5
+                and s["x1"] <= v["x0"] + 2.0
+                and not VAL_ONLY.match(s["text"])
+                and (v["x0"] - s["x1"]) < 210.0
+            ]
+            if not cand:
+                continue
+            raw_lbl = max(cand, key=lambda s: s["x1"])["text"]
+            num = clean_number(v["text"])
+            if num is None or not (0 < num <= 100):
+                continue
+            _record_alloc_item(raw_lbl, num, kind, scheme, dated, seen_set, out_list)
+
+
+def _record_alloc_item(
+    raw_lbl: str,
+    num: float,
+    kind: str,
+    scheme: str,
+    dated: str,
+    seen_set: set,
+    out_list: List[dict],
+):
+    if kind == "INDUSTRY":
+        nm = normalize_industry_name(raw_lbl)
+        if not nm or len(nm) < 3 or nm.lower() in NON_INDUSTRY_STOPWORDS:
+            return
+        k = (normalize_scheme_key(scheme), nm.lower())
+        if k not in seen_set:
+            seen_set.add(k)
+            out_list.append(
+                {
+                    "BasicSchemeName": scheme,
+                    "IndustryName": nm,
+                    "IndustryVal": num,
+                    "Dated": dated,
+                }
+            )
+    else:
+        nm = normalize_sector_name(raw_lbl)
+        if not nm or len(nm) < 2 or nm.lower() in NON_INDUSTRY_STOPWORDS:
+            return
+        k = (normalize_scheme_key(scheme), nm.lower())
+        if k not in seen_set:
+            seen_set.add(k)
+            out_list.append(
+                {
+                    "BasicSchemeName": scheme,
+                    "SectorName": nm,
+                    "SectorVal": num,
+                    "Dated": dated,
+                }
+            )
+
+
+def derive_missing_sectors_from_industries(
+    inds: List[dict],
+    sector: List[dict],
+    seen_s: set,
+    dated: str,
+):
+    schemes_with_sector = {normalize_scheme_key(r["BasicSchemeName"]) for r in sector}
+    by_scheme: Dict[str, List[dict]] = {}
+    for r in inds:
+        skey = normalize_scheme_key(r["BasicSchemeName"])
+        if skey not in schemes_with_sector:
+            by_scheme.setdefault(skey, []).append(r)
+
+    for skey, rows in by_scheme.items():
+        scheme_name = rows[0]["BasicSchemeName"]
+        sec_totals: Dict[str, float] = {}
+        for r in rows:
+            ind_low = r["IndustryName"].lower()
+            mapped_sec = INDUSTRY_TO_SECTOR.get(ind_low)
+            if not mapped_sec:
+                for k_ind, v_sec in INDUSTRY_TO_SECTOR.items():
+                    if k_ind in ind_low or ind_low in k_ind:
+                        mapped_sec = v_sec
+                        break
+            if mapped_sec:
+                sec_totals[mapped_sec] = round(sec_totals.get(mapped_sec, 0.0) + float(r["IndustryVal"]), 4)
+
+        for sec_name, val in sorted(sec_totals.items(), key=lambda kv: kv[1], reverse=True):
+            k = (skey, sec_name.lower())
+            if k not in seen_s and val > 0:
+                seen_s.add(k)
+                sector.append(
+                    {
+                        "BasicSchemeName": scheme_name,
+                        "SectorName": sec_name,
+                        "SectorVal": val,
+                        "Dated": rows[0].get("Dated") or dated,
+                    }
+                )
+
+
 def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
     primary_amc = detect_primary_amc(pages_text)
     dated = detect_factsheet_date(pages_text)
@@ -401,7 +751,10 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             last_scheme = found_on_page
         elif last_scheme and any(
             kw in pages_text[i].lower()
-            for kw in ["composition by", "sector allocation", "industry allocation", "portfolio", "quantitative"]
+            for kw in [
+                "composition by", "sector allocation", "industry allocation",
+                "sectoral allocation", "portfolio", "quantitative", "market cap",
+            ]
         ):
             page_scheme[i] = last_scheme
 
@@ -419,7 +772,7 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             row["Dated"] = dated
             qi[key] = row
         else:
-            if not (row_dated := qi[key].get("Dated")):
+            if not qi[key].get("Dated"):
                 qi[key]["Dated"] = dated
         return qi[key]
 
@@ -530,61 +883,9 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
                     "Reason": "Exit load text not found in LOAD STRUCTURE / Exit Load block",
                 })
 
-            for s_ in segs:
-                m_mc = re.match(r"^(Large|Mid|Small)\s*Cap\b(.*)$", s_["text"], re.I)
-                if m_mc:
-                    raw = m_mc.group(2).strip() or find_value(s_, segs, "", None)
-                    num = clean_number(raw) if raw else None
-                    if num is not None and 0 <= num <= 100:
-                        cat = f"{m_mc.group(1).title()} Cap"
-                        k = (normalize_scheme_key(scheme), cat)
-                        if k not in seen_m:
-                            seen_m.add(k)
-                            mcap.append({"BasicSchemeName": scheme, "MCapCategoryName": cat, "MCapCatValue": num, "Dated": dated})
-
-        for kind, rx_head in (
-            ("INDUSTRY", r"^(?:COMPOSITION\s+BY\s+INDUSTRY|INDUSTRY\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP))"),
-            ("SECTOR", r"^(?:COMPOSITION\s+BY\s+SECTOR|SECTOR\s+(?:ALLOCATION|CLASSIFICATION|BREAKUP|WEIGHTS?))"),
-        ):
-            heads = [s for s in segs if re.match(rx_head, s["text"], re.I)]
-            if not heads:
-                continue
-            h = heads[0]
-            region = [s for s in segs if s["y0"] > h["y1"] - 1 and s["x0"] >= h["x0"] - 8]
-            others = [
-                s for s in segs
-                if re.match(r"^(?:COMPOSITION\s+BY|INDUSTRY\s+ALLOCATION|SECTOR\s+ALLOCATION)", s["text"], re.I)
-                and s is not h and s["y0"] > h["y1"] and s["x0"] >= h["x0"] - 8
-            ]
-            if others:
-                ylim = min(o["y0"] for o in others)
-                region = [s for s in region if s["y0"] < ylim]
-            vals = [s for s in region if re.match(r"^\d{1,3}(?:\.\d+)?\s*%?$", s["text"])]
-            for v in vals:
-                cand = [
-                    s for s in region
-                    if s is not v and abs(s["yc"] - v["yc"]) <= 3.2 and s["x1"] <= v["x0"] + 1
-                    and not VAL_ONLY.match(s["text"]) and v["x0"] - s["x1"] < 160
-                ]
-                if not cand:
-                    continue
-                name = max(cand, key=lambda s: s["x1"])["text"].strip(" :-•*")
-                if name.lower() in ("total", "grand total", "net receivables", "treps", "others", "cash & equivalents"):
-                    continue
-                num = clean_number(v["text"])
-                if num is None or not (0 < num <= 100):
-                    continue
-                if kind == "INDUSTRY":
-                    k = (normalize_scheme_key(scheme), name.lower())
-                    if k not in seen_i:
-                        seen_i.add(k)
-                        inds.append({"BasicSchemeName": scheme, "IndustryName": name, "IndustryVal": num, "Dated": dated})
-                else:
-                    nm = KNOWN_SECTORS.get(name.lower(), name)
-                    k = (normalize_scheme_key(scheme), nm.lower())
-                    if k not in seen_s:
-                        seen_s.add(k)
-                        sector.append({"BasicSchemeName": scheme, "SectorName": nm, "SectorVal": num, "Dated": dated})
+        extract_mcap_from_segs(segs, scheme, dated, seen_m, mcap)
+        extract_allocation_table(segs, INDUSTRY_HEADER_RX, "INDUSTRY", scheme, dated, seen_i, inds)
+        extract_allocation_table(segs, SECTOR_HEADER_RX, "SECTOR", scheme, dated, seen_s, sector)
 
     scheme_order = []
     for i in sorted(page_scheme):
@@ -592,11 +893,11 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             scheme_order.append(page_scheme[i])
     blocks = []
     for i, segs in enumerate(all_segs):
-        heads = {re.sub(r"\s+", " ", x["text"]).upper() for x in segs if x["y0"] < 120}
-        if not ("SCHEME NAME" in heads and "SCHEME DETAILS" in heads and "MARKET CAP" in heads):
+        heads = {re.sub(r"\s+", " ", x["text"]).upper() for x in segs if x["y0"] < 140}
+        if not (("SCHEME NAME" in heads or "NAME OF THE SCHEME" in heads) and "MARKET CAP" in heads):
             continue
         cats = sorted(
-            [x for x in segs if x["text"].lower().startswith("category") and 120 < x["x0"] < 200],
+            [x for x in segs if x["text"].lower().startswith("category") and 110 < x["x0"] < 210],
             key=lambda x: x["y0"],
         )
         for k, c in enumerate(cats):
@@ -605,17 +906,8 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
             blocks.append((i, [x for x in segs if y_a <= x["y0"] < y_b]))
     if blocks and len(blocks) <= len(scheme_order):
         for (pi, block), canon in zip(blocks, scheme_order):
+            extract_mcap_from_segs(block, canon, dated, seen_m, mcap, x_min=240.0, x_max=460.0)
             for s_ in block:
-                m = re.match(r"^(Large|Mid|Small)\s*Cap\b(.*)$", s_["text"], re.I)
-                if m and 255 < s_["x0"] < 430:
-                    raw = m.group(2).strip() or find_value(s_, block, "", None)
-                    num = clean_number(raw) if raw else None
-                    if num is not None:
-                        cat = f"{m.group(1).title()} Cap"
-                        k = (normalize_scheme_key(canon), cat)
-                        if k not in seen_m:
-                            seen_m.add(k)
-                            mcap.append({"BasicSchemeName": canon, "MCapCategoryName": cat, "MCapCatValue": num, "Dated": dated})
                 if re.search(r"jens", re.sub(r"\s+", "", s_["text"]), re.I):
                     cand = [x for x in block if x is not s_ and abs(x["yc"] - s_["yc"]) <= 3.2 and x["x0"] >= s_["x1"] - 1]
                     for x in sorted(cand, key=lambda x: x["x0"]):
@@ -668,6 +960,8 @@ def extract_from_pages(pages_words: List[list], pages_text: List[str]) -> dict:
                             best_col = col
                     if best_col:
                         set_metric(row, best_col, v["text"], best_col)
+
+    derive_missing_sectors_from_industries(inds, sector, seen_s, dated)
 
     for row in qi.values():
         row["EntryLoad"] = 0
@@ -957,7 +1251,6 @@ def build_four_sheet_excel(
     for sheet_name, df, fill_hex in sheets_payload:
         ws = wb.create_sheet(title=sheet_name)
         fill = PatternFill(start_color=fill_hex, end_color=fill_hex, fill_type="solid")
-
         for col_idx, col_name in enumerate(df.columns, start=1):
             cell = ws.cell(row=1, column=col_idx, value=col_name)
             cell.font = header_font
